@@ -21,8 +21,6 @@ fi
 : "${SLURM_JOB_ID:?run_case.sh must run inside a Slurm allocation}"
 : "${SLURM_JOB_NUM_NODES:?SLURM_JOB_NUM_NODES is not set}"
 
-SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-
 BIN_DIR=${BIN_DIR:-/pscratch/sd/k/keeganih/code/pdc-encryption/source/pdc/build/bin}
 PDC_DATA_ROOT=${PDC_DATA_ROOT:-/pscratch/sd/k/keeganih/code/pdc-encryption/run-data}
 PDC_LUSTRE_STRIPE_SIZE=${PDC_LUSTRE_STRIPE_SIZE:-8}
@@ -33,8 +31,8 @@ CLIENTS_PER_NODE=63
 SERVER_TOTAL_TASKS=$((NUM_NODES * DATA_SERVERS_PER_NODE))
 CLIENT_TOTAL_TASKS=$((NUM_NODES * CLIENTS_PER_NODE))
 
-CASE_DIR="$SCRIPT_DIR/ew_enc/$SLURM_JOB_ID/$CASE_NAME"
 RUN_DIR="$PDC_DATA_ROOT/$SLURM_JOB_ID/$CASE_NAME"
+CASE_DIR="$RUN_DIR/logs"
 
 export PDC_TMPDIR="$RUN_DIR/pdc_tmp"
 export PDC_DATA_LOC="$RUN_DIR"
@@ -49,9 +47,8 @@ for exe in pdc_server ew_enc close_server; do
     fi
 done
 
-mkdir -p "$CASE_DIR"
 rm -rf "$RUN_DIR"
-mkdir -p "$PDC_TMPDIR"
+mkdir -p "$CASE_DIR" "$PDC_TMPDIR"
 
 server_step_pid=""
 
@@ -167,8 +164,36 @@ srun \
     --error="$CASE_DIR/close.err" \
     "$BIN_DIR/close_server"
 
-# A case is only successful after the original server step exits cleanly.
-wait "$server_step_pid"
+# close_server does not propagate every RPC failure through its process exit
+# code, so do not wait forever if the original server step fails to terminate.
+server_exited=0
+
+for ((attempt = 0; attempt < 60; ++attempt)); do
+    if ! server_state=$(ps -o stat= -p "$server_step_pid" 2>/dev/null); then
+        server_exited=1
+        break
+    fi
+
+    if [[ "$server_state" == *Z* ]]; then
+        server_exited=1
+        break
+    fi
+
+    sleep 1
+done
+
+if [ "$server_exited" -ne 1 ]; then
+    echo "ERROR: PDC server step did not exit within 60 seconds after close_server" >&2
+    exit 1
+fi
+
+server_rc=0
+wait "$server_step_pid" || server_rc=$?
 server_step_pid=""
+
+if [ "$server_rc" -ne 0 ]; then
+    echo "ERROR: PDC server step exited with status $server_rc" >&2
+    exit "$server_rc"
+fi
 
 echo "PASS: $CASE_NAME"
