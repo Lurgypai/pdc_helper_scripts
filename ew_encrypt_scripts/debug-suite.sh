@@ -12,7 +12,12 @@
 
 set -euo pipefail
 
-SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR=${EW_SCRIPT_DIR:-${SLURM_SUBMIT_DIR:-}}
+
+if [ -z "$SCRIPT_DIR" ] || [ ! -f "$SCRIPT_DIR/run_case.sh" ]; then
+    echo "ERROR: unable to locate run_case.sh; submit through schedule.sh or from ew_encrypt_scripts" >&2
+    exit 1
+fi
 
 echo "Starting ew_enc debug suite in Slurm job $SLURM_JOB_ID"
 echo "Each case must pass before the next case starts."
