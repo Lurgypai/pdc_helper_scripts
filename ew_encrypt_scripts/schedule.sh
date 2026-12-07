@@ -77,12 +77,6 @@ submit_scale_case()
 
     local args=(
         --parsable
-        --nodes=64
-        --ntasks-per-node=64
-        --cpus-per-task=1
-        --account=m2621
-        --constraint=cpu
-        --qos=regular
         --time="$walltime"
         --job-name="$name"
         --export="ALL,TEST_NAME=$name,WIDTH_K=$width,HEIGHT_K=$height,ENC_LIB=$ENC_LIB,ENC_ALG=$ENC_ALG"
@@ -100,21 +94,10 @@ submit_scale_case()
 
 suffix="$ENC_ALG"
 
-smoke=$(
-    submit_scale_case "" "ew64-smoke-$suffix" 2 8064 "$SMOKE_TIME"
-)
-
-medium=$(
-    submit_scale_case "$smoke" "ew64-medium-$suffix" 32 8064 "$MEDIUM_TIME"
-)
-
-large=$(
-    submit_scale_case "$medium" "ew64-large-$suffix" 128 8064 "$LARGE_TIME"
-)
-
-full=$(
-    submit_scale_case "$large" "ew64-full-$suffix" 1040 8064 "$FULL_TIME"
-)
+smoke=$(submit_scale_case ""       "ew64-smoke-$suffix"  2    8064 "$SMOKE_TIME")
+medium=$(submit_scale_case "$smoke" "ew64-medium-$suffix" 32   8064 "$MEDIUM_TIME")
+large=$(submit_scale_case "$medium" "ew64-large-$suffix"  128  8064 "$LARGE_TIME")
+full=$(submit_scale_case "$large"   "ew64-full-$suffix"   1040 8064 "$FULL_TIME")
 
 jobs="$smoke,$medium,$large,$full"
 
