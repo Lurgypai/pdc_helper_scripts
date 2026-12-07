@@ -1,12 +1,14 @@
 #!/bin/bash
 
-#SBATCH --nodes=64
+#SBATCH --nodes=8
 #SBATCH --ntasks-per-node=64
 #SBATCH --cpus-per-task=1
 #SBATCH --account=m2621
-#SBATCH --time=02:00:00
+#SBATCH --time=00:30:00
 #SBATCH --constraint=cpu
-#SBATCH --qos=regular
+#SBATCH --qos=debug
+
+set -euo pipefail
 
 # Set environment variables
 export TRANSFORM=ew_enc

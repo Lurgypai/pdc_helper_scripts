@@ -9,7 +9,7 @@ srun \
   --ntasks-per-node="$CLIENTS_PER_NODE" \
   --output=client_output_${1}_${TRANSFORM}_${NUM_NODES}.log \
   --error=client_output_${1}_${TRANSFORM}_${NUM_NODES}.err \
-  ./$1 write none none 512 8192
+  ./$1 write none none 1040 8064
 popd
 
 # ./$1 write none none 1042 8064
