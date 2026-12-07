@@ -26,7 +26,6 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 BIN_DIR=${BIN_DIR:-/pscratch/sd/k/keeganih/code/pdc-encryption/source/pdc/build/bin}
 PDC_DATA_ROOT=${PDC_DATA_ROOT:-/pscratch/sd/k/keeganih/code/pdc-encryption/run-data}
 PDC_LUSTRE_STRIPE_SIZE=${PDC_LUSTRE_STRIPE_SIZE:-8}
-SUPERCOMPUTER=${SUPERCOMPUTER:-perlmutter}
 
 NUM_NODES=$SLURM_JOB_NUM_NODES
 DATA_SERVERS_PER_NODE=1
@@ -35,10 +34,11 @@ SERVER_TOTAL_TASKS=$((NUM_NODES * DATA_SERVERS_PER_NODE))
 CLIENT_TOTAL_TASKS=$((NUM_NODES * CLIENTS_PER_NODE))
 
 CASE_DIR="$SCRIPT_DIR/ew_enc/$SLURM_JOB_ID/$CASE_NAME"
-export PDC_TMPDIR="$CASE_DIR/pdc_tmp"
-export PDC_DATA_LOC="$PDC_DATA_ROOT/$SLURM_JOB_ID/$CASE_NAME"
+RUN_DIR="$PDC_DATA_ROOT/$SLURM_JOB_ID/$CASE_NAME"
+
+export PDC_TMPDIR="$RUN_DIR/pdc_tmp"
+export PDC_DATA_LOC="$RUN_DIR"
 export PDC_LUSTRE_STRIPE_SIZE
-export SUPERCOMPUTER
 export MPICH_MAX_THREAD_SAFETY=multiple
 unset HG_HOST
 
@@ -50,8 +50,8 @@ for exe in pdc_server ew_enc close_server; do
 done
 
 mkdir -p "$CASE_DIR"
-rm -rf "$PDC_TMPDIR" "$PDC_DATA_LOC"
-mkdir -p "$PDC_TMPDIR" "$PDC_DATA_LOC"
+rm -rf "$RUN_DIR"
+mkdir -p "$PDC_TMPDIR"
 
 server_step_pid=""
 
