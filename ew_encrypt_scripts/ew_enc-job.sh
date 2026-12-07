@@ -1,62 +1,28 @@
 #!/bin/bash
 
-#SBATCH --nodes=8
+#SBATCH --job-name=ew-enc-scale
+#SBATCH --nodes=64
 #SBATCH --ntasks-per-node=64
 #SBATCH --cpus-per-task=1
 #SBATCH --account=m2621
-#SBATCH --time=00:30:00
+#SBATCH --time=00:10:00
 #SBATCH --constraint=cpu
-#SBATCH --qos=debug
+#SBATCH --qos=regular
 
 set -euo pipefail
 
-# Set environment variables
-export TRANSFORM=ew_enc
-export NUM_NODES=$SLURM_JOB_NUM_NODES
-export DATA_SERVERS_PER_NODE=1
-export CLIENTS_PER_NODE=63
-export SERVER_TOTAL_TASKS=$((NUM_NODES * DATA_SERVERS_PER_NODE))
-export CLIENT_TOTAL_TASKS=$((NUM_NODES * CLIENTS_PER_NODE))
-export BIN_DIR=/pscratch/sd/k/keeganih/code/pdc-encryption/source/pdc/build/bin
-export PDC_DATA_LOC=/pscratch/sd/k/keeganih/code/pdc-encryption/install/pdc
-export PDC_LUSTRE_STRIPE_SIZE=8
-export SUPERCOMPUTER=perlmutter
+: "${WIDTH_K:?WIDTH_K must be set}"
+: "${HEIGHT_K:?HEIGHT_K must be set}"
 
-# Print them
-echo "NUM_NODES=$NUM_NODES"
-echo "DATA_SERVERS_PER_NODE=$DATA_SERVERS_PER_NODE"
-echo "CLIENTS_PER_NODE=$CLIENTS_PER_NODE"
-echo "SERVER_TOTAL_TASKS=$SERVER_TOTAL_TASKS"
-echo "CLIENT_TOTAL_TASKS=$CLIENT_TOTAL_TASKS"
-echo "PDC_LUSTRE_STRIPE_SIZE=$PDC_LUSTRE_STRIPE_SIZE"
+TEST_NAME=${TEST_NAME:-scale}
+ENC_LIB=${ENC_LIB:-none}
+ENC_ALG=${ENC_ALG:-none}
 
-echo "removing old logs"
-rm -rf $BIN_DIR/*.err
-rm -rf $BIN_DIR/*.log
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
-echo "running server script"
-time ./srun_server.sh ew_enc
-
-echo "running client script"
-time ./srun_client.sh ew_enc
-
-echo "closing server script"
-time ./srun_close_server.sh ew_enc
-
-#echo "logging data dir"
-#find $PDC_DATA_LOC/pdc_data -type f -exec sh -c '
-#  for f do
-#    s=$(stat -c %s "$f")
-#    si=$(lfs getstripe "$f" 2>/dev/null)
-#    c=$(echo "$si" | awk "/lmm_stripe_count/ {print \$2}")
-#    sz=$(echo "$si" | awk "/lmm_stripe_size/ {print \$2}")
-#    o=$(echo "$si" | awk "/^[[:space:]]*[0-9]+[[:space:]]/ {print \$1}" | paste -sd, -)
-#    echo -e "$f\t$s\t${c:-N/A}\t${sz:-N/A}\t${o:-N/A}"
-#  done
-#
-#sh {} +
-
-mkdir -p ./$TRANSFORM/$SLURM_JOB_ID
-mv *.out ./$TRANSFORM/$SLURM_JOB_ID
-cp $BIN_DIR/*.log ./$TRANSFORM/$SLURM_JOB_ID
-cp $BIN_DIR/*.err ./$TRANSFORM/$SLURM_JOB_ID
+exec bash "$SCRIPT_DIR/run_case.sh" \
+    "$TEST_NAME" \
+    "$WIDTH_K" \
+    "$HEIGHT_K" \
+    "$ENC_LIB" \
+    "$ENC_ALG"
