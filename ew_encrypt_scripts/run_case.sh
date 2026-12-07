@@ -24,7 +24,7 @@ fi
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
 BIN_DIR=${BIN_DIR:-/pscratch/sd/k/keeganih/code/pdc-encryption/source/pdc/build/bin}
-PDC_DATA_LOC=${PDC_DATA_LOC:-/pscratch/sd/k/keeganih/code/pdc-encryption/install/pdc}
+PDC_DATA_ROOT=${PDC_DATA_ROOT:-/pscratch/sd/k/keeganih/code/pdc-encryption/run-data}
 PDC_LUSTRE_STRIPE_SIZE=${PDC_LUSTRE_STRIPE_SIZE:-8}
 SUPERCOMPUTER=${SUPERCOMPUTER:-perlmutter}
 
@@ -34,9 +34,13 @@ CLIENTS_PER_NODE=63
 SERVER_TOTAL_TASKS=$((NUM_NODES * DATA_SERVERS_PER_NODE))
 CLIENT_TOTAL_TASKS=$((NUM_NODES * CLIENTS_PER_NODE))
 
-export PDC_DATA_LOC
+CASE_DIR="$SCRIPT_DIR/ew_enc/$SLURM_JOB_ID/$CASE_NAME"
+export PDC_TMPDIR="$CASE_DIR/pdc_tmp"
+export PDC_DATA_LOC="$PDC_DATA_ROOT/$SLURM_JOB_ID/$CASE_NAME"
 export PDC_LUSTRE_STRIPE_SIZE
 export SUPERCOMPUTER
+export MPICH_MAX_THREAD_SAFETY=multiple
+unset HG_HOST
 
 for exe in pdc_server ew_enc close_server; do
     if [ ! -x "$BIN_DIR/$exe" ]; then
@@ -45,27 +49,11 @@ for exe in pdc_server ew_enc close_server; do
     fi
 done
 
-CASE_DIR="$SCRIPT_DIR/ew_enc/$SLURM_JOB_ID/$CASE_NAME"
 mkdir -p "$CASE_DIR"
-
-# PDC writes additional runtime logs into BIN_DIR. Each case starts clean so
-# those logs can be unambiguously attributed to this case.
-rm -f "$BIN_DIR"/*.log "$BIN_DIR"/*.err
-rm -rf "$PDC_DATA_LOC/pdc_data"
+rm -rf "$PDC_TMPDIR" "$PDC_DATA_LOC"
+mkdir -p "$PDC_TMPDIR" "$PDC_DATA_LOC"
 
 server_step_pid=""
-
-archive_pdc_logs()
-{
-    shopt -s nullglob
-    local files=("$BIN_DIR"/*.log "$BIN_DIR"/*.err)
-
-    if [ "${#files[@]}" -gt 0 ]; then
-        cp -- "${files[@]}" "$CASE_DIR/"
-    fi
-
-    shopt -u nullglob
-}
 
 cleanup()
 {
@@ -78,8 +66,6 @@ cleanup()
         kill "$server_step_pid"
         wait "$server_step_pid"
     fi
-
-    archive_pdc_logs
 
     if [ "$rc" -eq 0 ]; then
         echo "PASS" > "$CASE_DIR/status.txt"
@@ -101,12 +87,14 @@ echo "NODES:         $NUM_NODES"
 echo "SERVER RANKS:  $SERVER_TOTAL_TASKS"
 echo "CLIENT RANKS:  $CLIENT_TOTAL_TASKS"
 echo "COMMAND:       ew_enc write $ENC_LIB $ENC_ALG $WIDTH_K $HEIGHT_K"
+echo "PDC TMPDIR:    $PDC_TMPDIR"
+echo "PDC DATA:      $PDC_DATA_LOC"
 echo "LOG DIRECTORY: $CASE_DIR"
 echo "============================================================"
 
-# --exact limits each concurrent job step to the CPUs it requests. --mem=0
-# shares the allocation's memory between the server and client steps without
-# making their CPU allocations overlap.
+# The server and client run concurrently on each node: one server task and
+# 63 client tasks. --exact keeps their CPU allocations disjoint, while
+# --mem=0 lets both steps use memory from the enclosing job allocation.
 srun \
     --exact \
     --mem=0 \
@@ -121,21 +109,36 @@ srun \
     "$BIN_DIR/pdc_server" &
 server_step_pid=$!
 
-# Catch an immediately failed server step. Normal server readiness is handled
-# by PDC's existing client-side connection retry logic.
-sleep 1
+# PDC atomically writes server.cfg after all servers have initialized and
+# exchanged addresses. Wait for that instead of guessing a startup delay.
+server_cfg="$PDC_TMPDIR/server.cfg"
+server_ready=0
 
-if ! kill -0 "$server_step_pid" 2>/dev/null; then
-    server_rc=0
-    wait "$server_step_pid" || server_rc=$?
-    server_step_pid=""
-
-    if [ "$server_rc" -eq 0 ]; then
-        server_rc=1
+for ((attempt = 0; attempt < 60; ++attempt)); do
+    if [ -s "$server_cfg" ]; then
+        server_ready=1
+        break
     fi
 
-    echo "ERROR: PDC server step exited during startup" >&2
-    exit "$server_rc"
+    if ! kill -0 "$server_step_pid" 2>/dev/null; then
+        server_rc=0
+        wait "$server_step_pid" || server_rc=$?
+        server_step_pid=""
+
+        if [ "$server_rc" -eq 0 ]; then
+            server_rc=1
+        fi
+
+        echo "ERROR: PDC server step exited before becoming ready" >&2
+        exit "$server_rc"
+    fi
+
+    sleep 1
+done
+
+if [ "$server_ready" -ne 1 ]; then
+    echo "ERROR: PDC server did not create $server_cfg within 60 seconds" >&2
+    exit 1
 fi
 
 srun \
@@ -164,7 +167,7 @@ srun \
     --error="$CASE_DIR/close.err" \
     "$BIN_DIR/close_server"
 
-# A case is only successful after the original server step has exited cleanly.
+# A case is only successful after the original server step exits cleanly.
 wait "$server_step_pid"
 server_step_pid=""
 
