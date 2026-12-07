@@ -34,7 +34,10 @@ if [ "$MODE" = "debug" ]; then
         exit 2
     fi
 
-    jid=$(sbatch --parsable "$SCRIPT_DIR/debug-suite.sh")
+    jid=$(sbatch \
+        --parsable \
+        --export="ALL,EW_SCRIPT_DIR=$SCRIPT_DIR" \
+        "$SCRIPT_DIR/debug-suite.sh")
     echo "Submitted 8-node debug suite: $jid"
     echo "Monitor with: squeue -j $jid"
     exit 0
@@ -79,7 +82,7 @@ submit_scale_case()
         --parsable
         --time="$walltime"
         --job-name="$name"
-        --export="ALL,TEST_NAME=$name,WIDTH_K=$width,HEIGHT_K=$height,ENC_LIB=$ENC_LIB,ENC_ALG=$ENC_ALG"
+        --export="ALL,EW_SCRIPT_DIR=$SCRIPT_DIR,TEST_NAME=$name,WIDTH_K=$width,HEIGHT_K=$height,ENC_LIB=$ENC_LIB,ENC_ALG=$ENC_ALG"
     )
 
     if [ -n "$dependency" ]; then
