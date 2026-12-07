@@ -2,12 +2,11 @@
 
 #SBATCH --job-name=ew-enc-debug
 #SBATCH --nodes=8
-#SBATCH --ntasks-per-node=64
-#SBATCH --cpus-per-task=1
 #SBATCH --account=m2621
 #SBATCH --time=00:30:00
 #SBATCH --constraint=cpu
 #SBATCH --qos=debug
+#SBATCH --licenses=scratch
 #SBATCH --output=ew-enc-debug-%j.out
 #SBATCH --error=ew-enc-debug-%j.err
 
