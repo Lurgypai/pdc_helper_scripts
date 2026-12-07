@@ -4,7 +4,7 @@
 #SBATCH --ntasks-per-node=64
 #SBATCH --cpus-per-task=1
 #SBATCH --account=m2621
-#SBATCH --time=01:00:00
+#SBATCH --time=02:00:00
 #SBATCH --constraint=cpu
 #SBATCH --qos=regular
 
@@ -12,12 +12,13 @@
 export TRANSFORM=ew_enc
 export NUM_NODES=$SLURM_JOB_NUM_NODES
 export DATA_SERVERS_PER_NODE=1
-export CLIENTS_PER_NODE=32
+export CLIENTS_PER_NODE=63
 export SERVER_TOTAL_TASKS=$((NUM_NODES * DATA_SERVERS_PER_NODE))
 export CLIENT_TOTAL_TASKS=$((NUM_NODES * CLIENTS_PER_NODE))
-export BIN_DIR=/pscratch/sd/n/nlewi26/src/work_space/source/pdc/build/bin
-export PDC_DATA_LOC=/pscratch/sd/n/nlewi26/src/work_space/install/pdc
+export BIN_DIR=/pscratch/sd/k/keeganih/code/pdc-encryption/source/pdc/build/bin
+export PDC_DATA_LOC=/pscratch/sd/k/keeganih/code/pdc-encryption/install/pdc
 export PDC_LUSTRE_STRIPE_SIZE=8
+export SUPERCOMPUTER=perlmutter
 
 # Print them
 echo "NUM_NODES=$NUM_NODES"
