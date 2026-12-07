@@ -2,12 +2,11 @@
 
 #SBATCH --job-name=ew-enc-scale
 #SBATCH --nodes=64
-#SBATCH --ntasks-per-node=64
-#SBATCH --cpus-per-task=1
 #SBATCH --account=m2621
 #SBATCH --time=00:10:00
 #SBATCH --constraint=cpu
 #SBATCH --qos=regular
+#SBATCH --licenses=scratch
 
 set -euo pipefail
 
