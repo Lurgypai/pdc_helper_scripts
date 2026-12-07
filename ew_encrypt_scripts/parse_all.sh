@@ -1,20 +1,18 @@
 #!/bin/bash
 
-PARSE_SCRIPT="./parse.sh"
+set -euo pipefail
 
-echo "Processing all subdirectories..."
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+RESULT_ROOT="$SCRIPT_DIR/ew_enc"
 
-# Process VPIC logs
-echo "VPIC Times"
-find . -type f -name 'client_output_vpicio_*_*.log' | sort -t'_' -k4 -n | while read -r file; do
-    echo "$file"
-    $PARSE_SCRIPT "$file"
-done
+if [ ! -d "$RESULT_ROOT" ]; then
+    echo "No ew_enc results found at $RESULT_ROOT"
+    exit 0
+fi
 
-# Process BDCATS logs
-echo "BDCATS Times"
-find . -type f -name 'client_output_bdcats_*_*.log' | sort -t'_' -k4 -n | while read -r file; do
-    echo "$file"
-    $PARSE_SCRIPT "$file"
-done
-
+find "$RESULT_ROOT" -type f -name client.out -print0 |
+    sort -z |
+    while IFS= read -r -d '' file; do
+        echo "$file"
+        "$SCRIPT_DIR/parse.sh" "$file"
+    done
