@@ -25,6 +25,10 @@ if ! PDC_BIN_DIR=$(cd -- "$PDC_BIN_DIR" && pwd -P); then
     echo "The PDC build's bin directory is missing. Build PDC with tests enabled." >&2
     return 1
 fi
+# Use the PDC libraries built beside these executables when running from a build tree.
+if [[ -e "$PDC_BIN_DIR/libpdc.so" ]]; then
+    export LD_LIBRARY_PATH="$PDC_BIN_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
 for _ew_enc_program in pdc_server ew_enc close_server; do
     if [[ ! -x "$PDC_BIN_DIR/$_ew_enc_program" ]]; then
         echo "Missing executable: $PDC_BIN_DIR/$_ew_enc_program" >&2

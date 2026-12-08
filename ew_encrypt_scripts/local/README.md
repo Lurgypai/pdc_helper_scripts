@@ -4,8 +4,7 @@ Run these commands from the root of `pdc_helper_scripts`. The runner uses Bash,
 GNU `timeout`, and the local MPI launcher. It starts one PDC server and uses
 `mpiexec` for the benchmark clients.
 
-Build the `add-more-encryption` PDC fork with MPI, tests, and the encryption
-wrapper enabled. If `pdc-encryption` is a sibling checkout, run
+Build the PDC fork with MPI, tests, and the Libgcrypt transforms enabled. If `pdc-encryption` is a sibling checkout, run
 `(cd ../pdc-encryption && ./setup_pdc.sh)` once. The runner loads that build's
 `pdc_env.sh` by default. Set `PDC_ENV` to use a different environment file, or
 set `PDC_BIN_DIR` after sourcing your own environment. The binary directory
@@ -20,7 +19,9 @@ must contain `pdc_server`, `ew_enc`, and `close_server` from the same build.
 The arguments are the algorithm, width and height in KiB, and client rank
 count. Both dimensions must be positive and even. Height divided by two gives
 the number of chunk rows, which must be divisible by the client rank count.
-Keep runs sequential because PDC uses fixed loopback ports.
+Keep runs sequential because PDC uses fixed loopback ports. Encrypted runs use
+`PDC_TF_EW_KEY` if set or generate a key with `openssl rand -hex 32` for that
+server. The read verifies the decrypted data against the write pattern.
 
 The runner prints its run directory under `ew_encrypt_scripts/local/runs/`.
 Each run retains its data, server address file, and separate server, write,
@@ -68,6 +69,7 @@ printf '%s\n' "$run_dir"
 cd "$run_dir"
 mkdir -p pdc_tmp tmp
 export PDC_TMPDIR=./pdc_tmp PDC_DATA_LOC=. TMPDIR="$PWD/tmp" PDC_DEBUG=1
+export PDC_TF_EW_KEY=$(openssl rand -hex 32)
 gdb --args "$PDC_BIN_DIR/pdc_server"
 ```
 

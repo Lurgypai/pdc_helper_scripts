@@ -88,8 +88,17 @@ cleanup() {
     fi
 }
 
-"$PDC_BIN_DIR/pdc_server" > server.log 2>&1 &
+if [[ "$library" == gcrypt ]]; then
+    key=${PDC_TF_EW_KEY:-}
+    if [[ -z $key ]]; then
+        key=$(openssl rand -hex 32)
+    fi
+    PDC_TF_EW_KEY="$key" "$PDC_BIN_DIR/pdc_server" > server.log 2>&1 &
+else
+    "$PDC_BIN_DIR/pdc_server" > server.log 2>&1 &
+fi
 server_pid=$!
+unset key PDC_TF_EW_KEY
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -118,7 +127,7 @@ done
 wait "$server_pid"
 
 # The server can log a crypto failure during shutdown after both clients exit 0.
-if [[ "$library" == gcrypt ]] && grep -nE '^ERROR FROM GCRYPT:|^cipher_(encrypt|decrypt):' server.log >&2; then
+if [[ "$library" == gcrypt ]] && grep -nE '^ERROR FROM GCRYPT:|^cipher_(encrypt|decrypt):|Libgcrypt .*failed|Error running transformation' server.log >&2; then
     echo "Libgcrypt reported errors in server.log." >&2
     exit 1
 fi
