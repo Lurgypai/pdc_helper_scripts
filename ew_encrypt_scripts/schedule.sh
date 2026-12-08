@@ -18,12 +18,24 @@ Examples:
   $0 scale gcrypt aes256
   $0 scale gcrypt chacha20
 
+Use the corrected PDC build (ew_enc 2). Encrypted cases require an exported
+PDC_TF_EW_KEY. Each attempt gets a unique directory on scratch.
+PDC_CLOSE_TIMEOUT sets the shutdown timeout in seconds (default 60).
+
 Environment overrides for scale-job walltimes:
   SMOKE_TIME   (default 00:05:00)
   MEDIUM_TIME  (default 00:10:00)
   LARGE_TIME   (default 00:15:00)
   FULL_TIME    (default 02:00:00)
 EOF
+}
+
+require_encryption_key()
+{
+    if [[ ! ${PDC_TF_EW_KEY:-} =~ ^[[:xdigit:]]{64}$ ]]; then
+        echo "ERROR: export PDC_TF_EW_KEY as a 32-byte hexadecimal key before submitting encrypted cases" >&2
+        exit 2
+    fi
 }
 
 MODE=${1:-debug}
@@ -34,10 +46,8 @@ if [ "$MODE" = "debug" ]; then
         exit 2
     fi
 
-    jid=$(sbatch \
-        --parsable \
-        --export="ALL,EW_SCRIPT_DIR=$SCRIPT_DIR" \
-        "$SCRIPT_DIR/debug-suite.sh")
+    require_encryption_key
+    jid=$(EW_SCRIPT_DIR="$SCRIPT_DIR" sbatch --parsable --export=ALL "$SCRIPT_DIR/debug-suite.sh")
     echo "Submitted 8-node debug suite: $jid"
     echo "Monitor with: squeue -j $jid"
     exit 0
@@ -57,8 +67,8 @@ ENC_LIB=${2:-none}
 ENC_ALG=${3:-none}
 
 case "$ENC_LIB:$ENC_ALG" in
-    none:none|gcrypt:aes256|gcrypt:chacha20)
-        ;;
+    none:none) ;;
+    gcrypt:aes256|gcrypt:chacha20) require_encryption_key ;;
     *)
         echo "ERROR: expected 'none none', 'gcrypt aes256', or 'gcrypt chacha20'" >&2
         exit 2
@@ -82,7 +92,7 @@ submit_scale_case()
         --parsable
         --time="$walltime"
         --job-name="$name"
-        --export="ALL,EW_SCRIPT_DIR=$SCRIPT_DIR,TEST_NAME=$name,WIDTH_K=$width,HEIGHT_K=$height,ENC_LIB=$ENC_LIB,ENC_ALG=$ENC_ALG"
+        --export=ALL
     )
 
     if [ -n "$dependency" ]; then
@@ -92,7 +102,8 @@ submit_scale_case()
         )
     fi
 
-    sbatch "${args[@]}" "$SCRIPT_DIR/ew_enc-job.sh"
+    EW_SCRIPT_DIR="$SCRIPT_DIR" TEST_NAME="$name" WIDTH_K="$width" HEIGHT_K="$height" \
+        ENC_LIB="$ENC_LIB" ENC_ALG="$ENC_ALG" sbatch "${args[@]}" "$SCRIPT_DIR/ew_enc-job.sh"
 }
 
 suffix="$ENC_ALG"
