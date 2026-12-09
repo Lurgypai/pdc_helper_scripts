@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""Summarize successful ew_enc benchmark cases as TSV on stdout."""
+
+import argparse
+import csv
+from collections import defaultdict
+from pathlib import Path
+from statistics import median
+import sys
+
+
+def read_tsv(path):
+    with path.open(newline="") as stream:
+        return list(csv.DictReader(stream, delimiter="\t"))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("results", type=Path, help="PDC_DATA_ROOT used to submit the cases")
+    parser.add_argument("--stage", choices=("smoke", "calibrate", "ramp", "repeat", "controls"))
+    args = parser.parse_args()
+    groups = defaultdict(list)
+    for metadata in args.results.glob("*/*/logs/case.tsv"):
+        logs = metadata.parent
+        status = logs / "status.txt"
+        if not status.is_file() or status.read_text().strip() != "PASS":
+            continue
+        (case,) = read_tsv(metadata)
+        if args.stage and case["stage"] != args.stage:
+            continue
+        times = {
+            row["phase"]: float(row["elapsed_seconds"])
+            for row in read_tsv(logs / "timings.tsv")
+            if row["exit_code"] == "0"
+        }
+        key = (
+            case["stage"], case["algorithm"], int(case["nodes"]), int(case["payload_mib"]),
+            case["mode"], case["bin_dir"], case["stripe_setting"], case.get("build_id", "unrecorded"),
+        )
+        groups[key].append(times)
+
+    if not groups:
+        print(f"No successful benchmark cases found under {args.results}", file=sys.stderr)
+        return 1
+
+    writer = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
+    writer.writerow((
+        "stage", "algorithm", "nodes", "payload_gib", "mode", "bin_dir", "stripe_setting", "build_id",
+        "runs", "write_gib_s_median", "write_gib_s_min", "write_gib_s_max", "write_gib_s_per_server_median",
+        "read_gib_s_median", "shutdown_s_median", "write_to_shutdown_gib_s_median",
+    ))
+    for key, runs in sorted(groups.items()):
+        stage, algorithm, nodes, payload_mib, mode, bin_dir, stripe, build_id = key
+        payload_gib = payload_mib / 1024
+        exact_gib = f"{payload_gib:.10f}".rstrip("0").rstrip(".")
+        write_rates = rates(payload_gib, runs, "write")
+        writer.writerow((
+            stage, algorithm, nodes, exact_gib, mode, bin_dir, stripe, build_id, len(runs),
+            statistic(write_rates, median), statistic(write_rates, min), statistic(write_rates, max),
+            statistic([rate / nodes for rate in write_rates], median),
+            statistic(rates(payload_gib, runs, "read"), median),
+            statistic([run["shutdown"] for run in runs], median),
+            statistic(rates(payload_gib, runs, "write_to_shutdown"), median),
+        ))
+    return 0
+
+
+def rates(payload_gib, runs, phase):
+    return [payload_gib / run[phase] for run in runs if run.get(phase, 0) > 0]
+
+
+def statistic(values, function):
+    return f"{function(values):.3f}" if values else "NA"
+
+
+if __name__ == "__main__":
+    sys.exit(main())

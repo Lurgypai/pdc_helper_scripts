@@ -1,0 +1,184 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+suite_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+
+usage() {
+    cat <<'USAGE'
+Usage: schedule.sh plan [smoke|calibrate|ramp [256|512|1024|2048]|repeat|controls]
+       schedule.sh smoke [8|16|32|64]
+       schedule.sh calibrate
+       schedule.sh ramp <256|512|1024|2048>
+       schedule.sh repeat
+       schedule.sh controls
+
+Environment options:
+  EW_BENCH_NODES       Limit calibration, ramp, repeats, or controls to one node count.
+  EW_BENCH_SIZE_GIB    Limit repeats or controls to one nominal payload size.
+  EW_BENCH_REPEATS     Number of repeat passes (default 3).
+  EW_BENCH_ENABLE_8_2TIB=1  Include the gated 8-node, ~2 TiB case.
+  EW_BENCH_ACCOUNT, EW_BENCH_QOS, EW_BENCH_TIME  Slurm overrides.
+  PDC_ENV, BIN_DIR, PDC_DATA_ROOT, PDC_TF_EW_KEY  Build and run settings.
+USAGE
+}
+
+action=submit
+if [[ ${1:-plan} == plan ]]; then
+    action=plan
+    if (( $# )); then shift; fi
+fi
+stage=${1:-matrix}
+if (( $# )); then shift; fi
+
+nodes=(8 16 32 64)
+sizes=(128 256 512 1024 2048)
+columns_at_64=(33 65 130 260 520)
+repeats=${EW_BENCH_REPEATS:-3}
+node_filter=${EW_BENCH_NODES:-}
+size_filter=${EW_BENCH_SIZE_GIB:-}
+enable_large=${EW_BENCH_ENABLE_8_2TIB:-0}
+if [[ ! $repeats =~ ^[1-9][0-9]*$ || ( $enable_large != 0 && $enable_large != 1 ) ]]; then
+    echo "ERROR: set a positive repeat count and use 0 or 1 for EW_BENCH_ENABLE_8_2TIB." >&2
+    exit 2
+fi
+case "$node_filter" in ''|8|16|32|64) ;; *) usage >&2; exit 2 ;; esac
+case "$size_filter" in ''|128|256|512|1024|2048) ;; *) usage >&2; exit 2 ;; esac
+
+case "$stage" in
+    matrix) [[ $action == plan && $# == 0 ]] || { usage >&2; exit 2; } ;;
+    smoke)
+        (( $# <= 1 )) || { usage >&2; exit 2; }
+        smoke_nodes=${1:-${EW_BENCH_NODES:-8}}
+        case "$smoke_nodes" in 8|16|32|64) ;; *) usage >&2; exit 2 ;; esac
+        ;;
+    ramp)
+        if (( $# == 0 )) && [[ $action == plan ]]; then
+            ramp_sizes=(1 2 3 4)
+        elif (( $# == 1 )); then
+            case "$1" in
+                256) ramp_sizes=(1) ;; 512) ramp_sizes=(2) ;; 1024) ramp_sizes=(3) ;; 2048) ramp_sizes=(4) ;;
+                *) usage >&2; exit 2 ;;
+            esac
+        else
+            usage >&2
+            exit 2
+        fi
+        ;;
+    calibrate|repeat|controls) (( $# == 0 )) || { usage >&2; exit 2; } ;;
+    -h|--help|help) usage; exit 0 ;;
+    *) usage >&2; exit 2 ;;
+esac
+
+if [[ $action == submit ]]; then
+    command -v sbatch >/dev/null || { echo "ERROR: sbatch is required to submit a stage." >&2; exit 1; }
+    if [[ -n ${PDC_ENV:-} ]]; then source "$PDC_ENV"; fi
+    if [[ -z ${BIN_DIR:-} && -n ${PDC_SRC_DIR:-} ]]; then BIN_DIR="$PDC_SRC_DIR/build/bin"; fi
+    : "${BIN_DIR:?Set BIN_DIR to the Perlmutter PDC build bin directory or set PDC_ENV.}"
+    for program in pdc_server ew_enc close_server; do
+        [[ -x "$BIN_DIR/$program" ]] || { echo "ERROR: missing $BIN_DIR/$program" >&2; exit 1; }
+    done
+    BIN_DIR=$(cd -- "$BIN_DIR" && pwd -P)
+    scratch=${PSCRATCH:-${SCRATCH:-}}
+    if [[ -z ${PDC_DATA_ROOT:-} && -n $scratch ]]; then PDC_DATA_ROOT="$scratch/ew-enc-benchmarks"; fi
+    : "${PDC_DATA_ROOT:?Set PDC_DATA_ROOT to a benchmark results directory on scratch.}"
+    if [[ ! ${PDC_TF_EW_KEY:-} =~ ^[[:xdigit:]]{64}$ ]]; then
+        echo "ERROR: export PDC_TF_EW_KEY as a 32-byte hexadecimal key before submitting." >&2
+        exit 2
+    fi
+    mkdir -p -- "$PDC_DATA_ROOT/slurm"
+    PDC_DATA_ROOT=$(cd -- "$PDC_DATA_ROOT" && pwd -P)
+    export BIN_DIR PDC_DATA_ROOT PDC_TF_EW_KEY
+fi
+
+last_job=
+submitted=0
+printf 'stage\tcase\tnodes\tclients\tnominal_gib\tpayload_mib\twidth_k\theight_k\talgorithm\tmode\tjob_or_status\n'
+
+submit_case() {
+    local name=$1 n=$2 width=$3 height=$4 algorithm=$5 mode=$6 walltime=$7 job
+    local args=(--parsable --export=ALL --nodes="$n" --ntasks-per-node=64
+                --job-name="$name" --time="${EW_BENCH_TIME:-$walltime}"
+                --account="${EW_BENCH_ACCOUNT:-m2621}" --qos="${EW_BENCH_QOS:-regular}"
+                --output="$PDC_DATA_ROOT/slurm/%x-%j.out" --error="$PDC_DATA_ROOT/slurm/%x-%j.err")
+    if [[ -n $last_job ]]; then args+=(--dependency="afterok:$last_job" --kill-on-invalid-dep=yes); fi
+    job=$(sbatch "${args[@]}" "$suite_dir/job.sh" "$suite_dir" "$stage" "$name" "$n" \
+          "$width" "$height" "$algorithm" "$mode")
+    last_job=${job%%;*}
+    if [[ ! $last_job =~ ^[1-9][0-9]*$ ]]; then
+        echo "ERROR: sbatch did not return a job ID for $name." >&2
+        exit 1
+    fi
+    ((submitted+=1))
+}
+
+emit_case() {
+    local n=$1 index=$2 algorithm=$3 repetition=$4 mode=$5
+    local nominal width height payload name walltime status
+    if [[ $stage != smoke && -n $node_filter && $node_filter != "$n" ]]; then return 0; fi
+    height=$((126 * n))
+    if [[ $mode == readback ]]; then
+        nominal=smoke
+        width=2
+        walltime=00:15:00
+    else
+        nominal=${sizes[index]}
+        if [[ ( $stage == repeat || $stage == controls ) && -n $size_filter && $size_filter != "$nominal" ]]; then
+            return 0
+        fi
+        width=$((2 * columns_at_64[index] * 64 / n))
+        case "$nominal" in
+            128) walltime=00:30:00 ;;
+            256|512) walltime=01:00:00 ;;
+            1024) walltime=02:00:00 ;;
+            2048) walltime=04:00:00 ;;
+        esac
+    fi
+    payload=$(( (width / 2) * (height / 2) ))
+    name="ewbench-$stage-n$n-$nominal-$algorithm-r$repetition"
+    status=ready
+    if [[ $n == 8 && $nominal == 2048 && $enable_large == 0 ]]; then
+        status=held-memory-check
+    elif [[ $action == submit ]]; then
+        submit_case "$name" "$n" "$width" "$height" "$algorithm" "$mode" "$walltime"
+        status=$last_job
+    fi
+    printf '%s\t%s\t%d\t%d\t%s\t%d\t%d\t%d\t%s\t%s\t%s\n' "$stage" "$name" "$n" "$((63 * n))" \
+        "$nominal" "$payload" "$width" "$height" "$algorithm" "$mode" "$status"
+}
+
+case "$stage" in
+    smoke)
+        for algorithm in none aes256 chacha20; do emit_case "$smoke_nodes" 0 "$algorithm" 1 readback; done
+        ;;
+    calibrate)
+        for n in "${nodes[@]}"; do emit_case "$n" 0 aes256 1 write; done
+        ;;
+    ramp)
+        for index in "${ramp_sizes[@]}"; do
+            for n in 64 32 16 8; do emit_case "$n" "$index" aes256 1 write; done
+        done
+        ;;
+    matrix|repeat)
+        passes=1
+        if [[ $stage == repeat ]]; then passes=$repeats; fi
+        for ((pass=1; pass<=passes; pass++)); do
+            # Shift the matrix order across repetitions to vary the run order reproducibly.
+            for ((offset=0; offset<20; offset++)); do
+                cell=$(( (offset + 7 * (pass - 1)) % 20 ))
+                emit_case "${nodes[cell / 5]}" "$((cell % 5))" aes256 "$pass" write
+            done
+        done
+        ;;
+    controls)
+        for index in 0 4; do
+            for n in 64 8; do
+                for algorithm in none chacha20; do emit_case "$n" "$index" "$algorithm" 1 write; done
+            done
+        done
+        ;;
+esac
+
+if [[ $action == submit && $submitted == 0 ]]; then
+    echo "No jobs submitted. Check the stage filters and 8-node memory gate." >&2
+    exit 1
+fi

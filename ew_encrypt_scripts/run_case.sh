@@ -12,6 +12,17 @@ WIDTH_K=$2
 HEIGHT_K=$3
 ENC_LIB=${4:-none}
 ENC_ALG=${5:-none}
+benchmark_mode=${EW_BENCH_MODE:-}
+benchmark_keep_data=${EW_BENCH_KEEP_DATA:-0}
+
+case "$benchmark_mode:$benchmark_keep_data" in
+    :* ) ;;
+    write:0|write:1|readback:0|readback:1 )
+        export PDC_SERVER_CACHE_MAX_SIZE=0
+        unset PDC_SERVER_CACHE_NO_FLUSH
+        ;;
+    * ) echo "ERROR: expected EW_BENCH_MODE=write or readback and EW_BENCH_KEEP_DATA=0 or 1" >&2; exit 2 ;;
+esac
 
 if [[ ! "$CASE_NAME" =~ ^[A-Za-z0-9._-]+$ || "$CASE_NAME" == "." || "$CASE_NAME" == ".." ]]; then
     echo "ERROR: use a case name made of letters, numbers, '.', '_' and '-', excluding '.' and '..'" >&2
@@ -51,6 +62,14 @@ DATA_SERVERS_PER_NODE=1
 CLIENTS_PER_NODE=63
 SERVER_TOTAL_TASKS=$((NUM_NODES * DATA_SERVERS_PER_NODE))
 CLIENT_TOTAL_TASKS=$((NUM_NODES * CLIENTS_PER_NODE))
+
+if [[ -n "$benchmark_mode" ]]; then
+    if [[ ! $WIDTH_K =~ ^[1-9][0-9]*$ || ! $HEIGHT_K =~ ^[1-9][0-9]*$ ]] ||
+        (( WIDTH_K % 2 || HEIGHT_K % (2 * CLIENT_TOTAL_TASKS) )); then
+        echo "ERROR: use positive dimensions that assign whole chunk rows evenly to all clients." >&2
+        exit 2
+    fi
+fi
 
 for exe in pdc_server ew_enc close_server; do
     if [ ! -x "$BIN_DIR/$exe" ]; then
@@ -125,6 +144,26 @@ cleanup()
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+
+if [[ -n "$benchmark_mode" ]]; then
+    # Record the libraries resolved by this job, including a wrapper rebuilt in place.
+    executables=("$BIN_DIR/pdc_server" "$BIN_DIR/ew_enc" "$BIN_DIR/close_server")
+    ldd "${executables[@]}" > "$CASE_DIR/linkage.txt" 2>&1 || true
+    if grep -q '=> not found' "$CASE_DIR/linkage.txt"; then
+        echo "ERROR: build libraries are missing. See $CASE_DIR/linkage.txt." >&2
+        exit 1
+    fi
+    mapfile -t libraries < <(awk '
+        $2 == "=>" && $1 ~ /^lib(pdc|enc_wrapper|gcrypt|gpg-error|nettle|mercury|fabric|mpi|pmi|cxi)/ {
+            sub(/^[[:space:]]*[^[:space:]]+[[:space:]]+=>[[:space:]]+/, "")
+            sub(/[[:space:]]+\(0x[0-9a-f]+\)[[:space:]]*$/, "")
+            print
+        }
+    ' "$CASE_DIR/linkage.txt" | LC_ALL=C sort -u)
+    sha256sum -- "${executables[@]}" "${libraries[@]}" > "$CASE_DIR/build.sha256"
+    build_id=$(sha256sum < "$CASE_DIR/build.sha256")
+    build_id=${build_id%% *}
+fi
 
 echo "============================================================"
 echo "CASE:          $CASE_NAME"
@@ -209,9 +248,30 @@ run_timed()
     local phase=$1 start=$SECONDS rc=0
     shift
     printf 'Starting %s\n' "$phase"
+    if [[ -n "$benchmark_mode" ]]; then start=$(benchmark_ticks); fi
     "$@" || rc=$?
-    printf '%s\t%d\t%d\n' "$phase" "$((SECONDS - start))" "$rc" >> "$CASE_DIR/timings.tsv"
+    if [[ -n "$benchmark_mode" ]]; then
+        record_benchmark_time "$phase" "$start" "$rc"
+    else
+        printf '%s\t%d\t%d\n' "$phase" "$((SECONDS - start))" "$rc" >> "$CASE_DIR/timings.tsv"
+    fi
     return "$rc"
+}
+
+benchmark_ticks()
+{
+    local uptime
+    read -r uptime _ < /proc/uptime
+    printf '%d\n' "$((10#${uptime/./}))"
+}
+
+record_benchmark_time()
+{
+    local phase=$1 start=$2 rc=$3 end elapsed
+    end=$(benchmark_ticks)
+    elapsed=$((end - start))
+    printf '%s\t%d.%02d\t%d\n' "$phase" "$((elapsed / 100))" "$((elapsed % 100))" \
+        "$rc" >> "$CASE_DIR/timings.tsv"
 }
 
 shutdown_server()
@@ -250,11 +310,15 @@ shutdown_server()
     fi
 }
 
+if [[ "$benchmark_mode" == write ]]; then write_start=$(benchmark_ticks); fi
 run_timed write run_client write client
-if [[ "$ENC_LIB" == gcrypt ]]; then
+if [[ "$benchmark_mode" == readback || ( -z "$benchmark_mode" && "$ENC_LIB" == gcrypt ) ]]; then
     run_timed read run_client read read
 fi
 run_timed shutdown shutdown_server
+if [[ "$benchmark_mode" == write ]]; then
+    record_benchmark_time write_to_shutdown "$write_start" 0
+fi
 
 if [[ "$ENC_LIB" == gcrypt ]]; then
     log_status=0
@@ -265,6 +329,22 @@ if [[ "$ENC_LIB" == gcrypt ]]; then
         exit 1
     fi
 
+fi
+
+if [[ -n "$benchmark_mode" ]]; then
+    benchmark_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../ew-enc-benchmarks" && pwd -P)
+    bash "$benchmark_dir/verify-output.sh" "$RUN_DIR/pdc_data" "$NUM_NODES" "$WIDTH_K" "$HEIGHT_K" \
+        "$ENC_ALG" > "$CASE_DIR/placement.tsv"
+    printf 'case\tstage\tjob_id\tnodes\tclients\twidth_k\theight_k\talgorithm\tmode\tpayload_mib\tbin_dir\tstripe_setting\tbuild_id\n' \
+        > "$CASE_DIR/case.tsv"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$CASE_NAME" "${EW_BENCH_STAGE:-manual}" \
+        "$SLURM_JOB_ID" "$NUM_NODES" "$CLIENT_TOTAL_TASKS" "$WIDTH_K" "$HEIGHT_K" "$ENC_ALG" \
+        "$benchmark_mode" "$(( (10#$WIDTH_K / 2) * (10#$HEIGHT_K / 2) ))" "$BIN_DIR" \
+        "$PDC_LUSTRE_STRIPE_SIZE" "$build_id" >> "$CASE_DIR/case.tsv"
+    if [[ "$benchmark_keep_data" == 0 ]]; then
+        rm -rf -- "$RUN_DIR/pdc_data"
+    fi
+elif [[ "$ENC_LIB" == gcrypt ]]; then
     # Both suites assign whole chunk rows evenly across the data servers.
     expected_files=$(( (10#$WIDTH_K / 2) * (10#$HEIGHT_K / 2) / SERVER_TOTAL_TASKS ))
     if ! find "$RUN_DIR/pdc_data" -type f -name '*.bin' -printf '%h\n' |
