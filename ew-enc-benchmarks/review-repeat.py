@@ -3,6 +3,7 @@
 
 import argparse
 import csv
+from datetime import date, datetime, timedelta
 from pathlib import Path
 import subprocess
 import sys
@@ -10,34 +11,48 @@ import sys
 
 def jobs_from_logs(results):
     jobs = {}
+    oldest_log = date.today()
     for logs in results.glob("*/ewbench-repeat-*.*/logs"):
         job = logs.parent.parent.name
         if job.isdecimal():
             jobs[job] = logs.parent.name.rsplit(".", 1)[0]
+            oldest_log = min(oldest_log, date.fromtimestamp(logs.stat().st_mtime))
     for log in (results / "slurm").glob("ewbench-repeat-*"):
         case, _, job = log.stem.rpartition("-")
         if log.suffix in (".out", ".err") and job.isdecimal():
             jobs.setdefault(job, case)
-    return jobs
+            oldest_log = min(oldest_log, date.fromtimestamp(log.stat().st_mtime))
+    return jobs, oldest_log
 
 
-def accounting():
-    command = [
-        "sacct", "-X", "-n", "-P", "-S", "1970-01-02",
-        "--format=JobIDRaw,JobName%80,State%30,ExitCode",
-    ]
-    try:
-        result = subprocess.run(
-            command, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            universal_newlines=True,
-        )
-    except (OSError, subprocess.CalledProcessError) as error:
-        print(f"Could not read Slurm accounting: {getattr(error, 'stderr', None) or error}",
-              file=sys.stderr)
-        return {}
+def accounting(start, today):
+    # NERSC limits each sacct query to 31 days. Leave a day for clock changes.
+    limit = today + timedelta(days=1)
     states = {}
-    for fields in csv.reader(result.stdout.splitlines(), delimiter="|"):
-        if len(fields) == 4:
+    while start < limit:
+        end = min(start + timedelta(days=30), limit)
+        start_arg = start.isoformat()
+        end_arg = "now" if end == limit else end.isoformat()
+        command = [
+            "sacct", "-X", "-n", "-P", "-S", start_arg, "-E", end_arg,
+            "--format=JobIDRaw,JobName%80,State%30,ExitCode",
+        ]
+        start = end
+        try:
+            result = subprocess.run(
+                command, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                universal_newlines=True,
+            )
+        except OSError as error:
+            print(f"Could not run sacct: {error}", file=sys.stderr)
+            break
+        except subprocess.CalledProcessError as error:
+            print(f"Could not read Slurm accounting for {start_arg} to {end_arg}: "
+                  f"{(error.stderr or str(error)).strip()}", file=sys.stderr)
+            continue
+        for fields in csv.reader(result.stdout.splitlines(), delimiter="|"):
+            if len(fields) != 4:
+                continue
             job, case, state, exit_code = (field.strip() for field in fields)
             if job.isdecimal() and case.startswith("ewbench-repeat-"):
                 states[job] = (case, state, exit_code)
@@ -80,12 +95,22 @@ def audit_result(status, state, exit_code):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("results", type=Path, help="PDC_DATA_ROOT used to submit the jobs")
+    parser.add_argument("--since", metavar="YYYY-MM-DD", help="first day to search Slurm accounting")
     args = parser.parse_args()
     if not args.results.is_dir():
         parser.error(f"Results directory is unavailable: {args.results}")
 
-    local_jobs = jobs_from_logs(args.results)
-    job_states = accounting()
+    local_jobs, oldest_log = jobs_from_logs(args.results)
+    today = date.today()
+    start = min(today - timedelta(days=29), oldest_log - timedelta(days=1))
+    if args.since:
+        try:
+            start = datetime.strptime(args.since, "%Y-%m-%d").date()
+        except ValueError:
+            parser.error("--since must be a date in YYYY-MM-DD format")
+        if start > today:
+            parser.error("--since cannot be in the future")
+    job_states = accounting(start, today)
     jobs = sorted(local_jobs.keys() | job_states.keys(), key=int)
     audit = csv.writer(sys.stderr, delimiter="\t", lineterminator="\n")
     audit.writerow(("job_id", "case", "slurm_state", "slurm_exit", "benchmark_status", "result", "logs"))

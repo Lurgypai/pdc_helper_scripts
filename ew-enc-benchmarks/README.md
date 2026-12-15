@@ -127,7 +127,10 @@ shutdown phase needs a longer timeout.
 
 The review script finds repeat jobs across submissions in the results
 directory and your Slurm accounting history. This includes cancelled
-jobs that never created logs.
+jobs that never created logs. The accounting search covers at least the
+last 30 calendar days and extends to include older repeat logs when
+present. It uses queries of at most 30 days to fit Perlmutter's limit.
+Use `--since YYYY-MM-DD` to set the accounting search start explicitly.
 
 ```bash
 ./ew-enc-benchmarks/review-repeat.py "$PDC_DATA_ROOT" \
