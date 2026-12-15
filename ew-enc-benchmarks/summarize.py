@@ -18,9 +18,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("results", type=Path, help="PDC_DATA_ROOT used to submit the cases")
     parser.add_argument("--stage", choices=("smoke", "calibrate", "ramp", "repeat", "controls"))
+    parser.add_argument("--job-ids", nargs="+", type=int, help="include only these Slurm job IDs")
     args = parser.parse_args()
     groups = defaultdict(list)
-    for metadata in args.results.glob("*/*/logs/case.tsv"):
+    metadata_paths = args.results.glob("*/*/logs/case.tsv")
+    if args.job_ids:
+        metadata_paths = (
+            path
+            for job_id in dict.fromkeys(args.job_ids)
+            for path in (args.results / str(job_id)).glob("*/logs/case.tsv")
+        )
+    for metadata in metadata_paths:
         logs = metadata.parent
         status = logs / "status.txt"
         if not status.is_file() or status.read_text().strip() != "PASS":

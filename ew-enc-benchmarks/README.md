@@ -123,6 +123,26 @@ the walltime for a submission. The default limits range from 15 minutes for
 smoke to 4 hours for the largest write. Set `PDC_CLOSE_TIMEOUT` if the
 shutdown phase needs a longer timeout.
 
+### Review repeat runs
+
+The review script finds repeat jobs across submissions in the results
+directory and your Slurm accounting history. This includes cancelled
+jobs that never created logs.
+
+```bash
+./ew-enc-benchmarks/review-repeat.py "$PDC_DATA_ROOT" \
+    > repeat-summary.tsv 2> repeat-review.txt
+```
+
+Open `repeat-review.txt` to check each job's Slurm state, exit code,
+benchmark status, and log location. Jobs with a failed benchmark status
+or unsuccessful Slurm termination are marked `FAIL`. Jobs with passing
+logs whose Slurm accounting is unavailable are marked `LOGS_ONLY`.
+Accounting may show jobs whose logs are in another results directory.
+The summary contains passing measurements from the supplied directory.
+Failed jobs appear in the review and the script continues summarizing
+the passing runs.
+
 ## Validation and reporting
 
 All cases use the same zero server-cache setting with flushing enabled and
