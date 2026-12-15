@@ -5,11 +5,11 @@ suite_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 
 usage() {
     cat <<'USAGE'
-Usage: schedule.sh plan [smoke|calibrate|ramp [256|512|1024|2048]|repeat|controls]
+Usage: schedule.sh plan [smoke|calibrate|ramp [256|512|1024|2048]|repeat [aes256|chacha20|none]|controls]
        schedule.sh smoke [8|16|32|64]
        schedule.sh calibrate
        schedule.sh ramp <256|512|1024|2048>
-       schedule.sh repeat
+       schedule.sh repeat [aes256|chacha20|none]
        schedule.sh controls
 
 Environment options:
@@ -33,7 +33,25 @@ if (( $# )); then shift; fi
 nodes=(8 16 32 64)
 sizes=(128 256 512 1024 2048)
 columns_at_64=(33 65 130 260 520)
+node_column=([8]=0 [16]=1 [32]=2 [64]=3)
+# Walltime in minutes. Rows follow sizes and columns follow nodes.
+# Leave the held 8-node, 2 TiB case at its original limit until measured.
+encrypted_minutes=(
+      7   6   6   6
+     10   8   8   8
+     18  13  12  12
+     53  25  20  19
+    240  56  38  34
+)
+plaintext_minutes=(
+      5   5   5   5
+      6   5   5   5
+     11   6   6   5
+     39  12   7   6
+    240  30  12   8
+)
 repeats=${EW_BENCH_REPEATS:-3}
+repeat_algorithm=aes256
 node_filter=${EW_BENCH_NODES:-}
 size_filter=${EW_BENCH_SIZE_GIB:-}
 enable_large=${EW_BENCH_ENABLE_8_2TIB:-0}
@@ -64,7 +82,12 @@ case "$stage" in
             exit 2
         fi
         ;;
-    calibrate|repeat|controls) (( $# == 0 )) || { usage >&2; exit 2; } ;;
+    repeat)
+        (( $# <= 1 )) || { usage >&2; exit 2; }
+        repeat_algorithm=${1-aes256}
+        case "$repeat_algorithm" in aes256|chacha20|none) ;; *) usage >&2; exit 2 ;; esac
+        ;;
+    calibrate|controls) (( $# == 0 )) || { usage >&2; exit 2; } ;;
     -h|--help|help) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
 esac
@@ -81,7 +104,7 @@ if [[ $action == submit ]]; then
     scratch=${PSCRATCH:-${SCRATCH:-}}
     if [[ -z ${PDC_DATA_ROOT:-} && -n $scratch ]]; then PDC_DATA_ROOT="$scratch/ew-enc-benchmarks"; fi
     : "${PDC_DATA_ROOT:?Set PDC_DATA_ROOT to a benchmark results directory on scratch.}"
-    if [[ ! ${PDC_TF_EW_KEY:-} =~ ^[[:xdigit:]]{64}$ ]]; then
+    if [[ $repeat_algorithm != none && ! ${PDC_TF_EW_KEY:-} =~ ^[[:xdigit:]]{64}$ ]]; then
         echo "ERROR: export PDC_TF_EW_KEY as a 32-byte hexadecimal key before submitting." >&2
         exit 2
     fi
@@ -92,12 +115,12 @@ fi
 
 last_job=
 submitted=0
-printf 'stage\tcase\tnodes\tclients\tnominal_gib\tpayload_mib\twidth_k\theight_k\talgorithm\tmode\tjob_or_status\n'
+printf 'stage\tcase\tnodes\tclients\tnominal_gib\tpayload_mib\twidth_k\theight_k\talgorithm\tmode\tjob_or_status\twalltime\n'
 
 submit_case() {
     local name=$1 n=$2 width=$3 height=$4 algorithm=$5 mode=$6 walltime=$7 job
     local args=(--parsable --export=ALL --nodes="$n" --ntasks-per-node=64
-                --job-name="$name" --time="${EW_BENCH_TIME:-$walltime}"
+                --job-name="$name" --time="$walltime"
                 --account="${EW_BENCH_ACCOUNT:-m2621}" --qos="${EW_BENCH_QOS:-regular}"
                 --output="$PDC_DATA_ROOT/slurm/%x-%j.out" --error="$PDC_DATA_ROOT/slurm/%x-%j.err")
     if [[ -n $last_job ]]; then args+=(--dependency="afterok:$last_job" --kill-on-invalid-dep=yes); fi
@@ -113,26 +136,28 @@ submit_case() {
 
 emit_case() {
     local n=$1 index=$2 algorithm=$3 repetition=$4 mode=$5
-    local nominal width height payload name walltime status
+    local nominal width height payload name walltime status walltime_index minutes
     if [[ $stage != smoke && -n $node_filter && $node_filter != "$n" ]]; then return 0; fi
     height=$((126 * n))
     if [[ $mode == readback ]]; then
         nominal=smoke
         width=2
-        walltime=00:15:00
+        minutes=5
     else
         nominal=${sizes[index]}
         if [[ ( $stage == repeat || $stage == controls ) && -n $size_filter && $size_filter != "$nominal" ]]; then
             return 0
         fi
         width=$((2 * columns_at_64[index] * 64 / n))
-        case "$nominal" in
-            128) walltime=00:30:00 ;;
-            256|512) walltime=01:00:00 ;;
-            1024) walltime=02:00:00 ;;
-            2048) walltime=04:00:00 ;;
-        esac
+        walltime_index=$((index * ${#nodes[@]} + node_column[n]))
+        if [[ $algorithm == none ]]; then
+            minutes=${plaintext_minutes[walltime_index]}
+        else
+            minutes=${encrypted_minutes[walltime_index]}
+        fi
     fi
+    printf -v walltime '%02d:%02d:00' "$((minutes / 60))" "$((minutes % 60))"
+    walltime=${EW_BENCH_TIME:-$walltime}
     payload=$(( (width / 2) * (height / 2) ))
     name="ewbench-$stage-n$n-$nominal-$algorithm-r$repetition"
     status=ready
@@ -142,8 +167,8 @@ emit_case() {
         submit_case "$name" "$n" "$width" "$height" "$algorithm" "$mode" "$walltime"
         status=$last_job
     fi
-    printf '%s\t%s\t%d\t%d\t%s\t%d\t%d\t%d\t%s\t%s\t%s\n' "$stage" "$name" "$n" "$((63 * n))" \
-        "$nominal" "$payload" "$width" "$height" "$algorithm" "$mode" "$status"
+    printf '%s\t%s\t%d\t%d\t%s\t%d\t%d\t%d\t%s\t%s\t%s\t%s\n' "$stage" "$name" "$n" "$((63 * n))" \
+        "$nominal" "$payload" "$width" "$height" "$algorithm" "$mode" "$status" "$walltime"
 }
 
 case "$stage" in
@@ -165,7 +190,7 @@ case "$stage" in
             # Shift the matrix order across repetitions to vary the run order reproducibly.
             for ((offset=0; offset<20; offset++)); do
                 cell=$(( (offset + 7 * (pass - 1)) % 20 ))
-                emit_case "${nodes[cell / 5]}" "$((cell % 5))" aes256 "$pass" write
+                emit_case "${nodes[cell / 5]}" "$((cell % 5))" "$repeat_algorithm" "$pass" write
             done
         done
         ;;

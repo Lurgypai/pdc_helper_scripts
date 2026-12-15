@@ -1,5 +1,8 @@
 # analysis_scripts
 
+The [ew_enc analysis scripts](ew-enc/README.md) plot encryption benchmark
+strong and weak scaling from the repeat and control summaries.
+
 Slurm jobs and supporting bash scripts for the magnitude-analysis scale
 study (eager DataFlyway vs. posthoc vs. plain parallel HDF5), modeled after
 `pdc_helper_scripts/vpicio_scripts/` (background server srun step, foreground

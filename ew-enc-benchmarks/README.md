@@ -88,13 +88,17 @@ finish and review its results before submitting the next stage.
    EW_BENCH_ENABLE_8_2TIB=1 EW_BENCH_NODES=8 ./ew-enc-benchmarks/schedule.sh ramp 2048
    ```
 
-6. **Repeat the viable AES cases.** The default is three passes, with the
-   order shifted across passes. If the pilot found a failure, limit the next
-   submission to known-good cases with `EW_BENCH_NODES` and
-   `EW_BENCH_SIZE_GIB`. You can use those filters to rerun one case.
+6. **Repeat the viable cases.** The default is three AES-256-GCM passes,
+   with the order shifted across passes. Select `chacha20` or `none` to
+   repeat the same matrix with ChaCha20-Poly1305 or plaintext. The
+   plaintext repeat can run without an encryption key. Use
+   `EW_BENCH_NODES` and `EW_BENCH_SIZE_GIB` to rerun a single case.
 
    ```bash
+   export PDC_TF_EW_KEY="$(openssl rand -hex 32)"
    ./ew-enc-benchmarks/schedule.sh repeat
+   ./ew-enc-benchmarks/schedule.sh repeat chacha20
+   ./ew-enc-benchmarks/schedule.sh repeat none
    ```
 
 7. **Run the controls.** These are write-only plaintext and
@@ -114,14 +118,29 @@ finish and review its results before submitting the next stage.
 
    ```bash
    ./ew-enc-benchmarks/summarize.py "$PDC_DATA_ROOT" --stage repeat \
-       > "$PDC_DATA_ROOT/aes-repeat-summary.tsv"
+       > "$PDC_DATA_ROOT/repeat-summary.tsv"
    ```
 
 `EW_BENCH_REPEATS` sets the number of passes. `EW_BENCH_ACCOUNT` defaults to
 `m2621`, `EW_BENCH_QOS` defaults to `regular`, and `EW_BENCH_TIME` overrides
-the walltime for a submission. The default limits range from 15 minutes for
-smoke to 4 hours for the largest write. Set `PDC_CLOSE_TIMEOUT` if the
-shutdown phase needs a longer timeout.
+the walltime for a submission. The plan and submission tables show the
+effective limit in the `walltime` column. Smoke jobs request five minutes.
+
+Write limits use the slowest observed AES write at each node count and
+payload. The model adds 25% and three minutes for runtime variation,
+startup, and shutdown, then rounds up to a whole minute with a five-minute
+minimum. For AES and ChaCha20, it also scales the roughly 21 minutes
+outside the write-to-shutdown timer in job `63178634` by payload before
+applying that margin. This allows time for encrypted file verification
+and cleanup. Plaintext writes one file per server and uses the same
+write baseline and margin. The held 8-node, 2 TiB case keeps a four-hour
+limit until it can be measured. Set `PDC_CLOSE_TIMEOUT` to adjust the
+shutdown timeout.
+
+```bash
+./ew-enc-benchmarks/schedule.sh plan repeat chacha20
+./ew-enc-benchmarks/schedule.sh plan repeat none
+```
 
 ### Review repeat runs
 
