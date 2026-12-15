@@ -27,7 +27,10 @@ def accounting():
         "--format=JobIDRaw,JobName%80,State%30,ExitCode",
     ]
     try:
-        result = subprocess.run(command, check=True, capture_output=True, text=True)
+        result = subprocess.run(
+            command, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            universal_newlines=True,
+        )
     except (OSError, subprocess.CalledProcessError) as error:
         print(f"Could not read Slurm accounting: {getattr(error, 'stderr', None) or error}",
               file=sys.stderr)
