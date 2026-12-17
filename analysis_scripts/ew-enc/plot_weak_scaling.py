@@ -43,7 +43,7 @@ def main():
         for algorithm, points in select_series(diagonal).items():
             _, color, _ = STYLES[algorithm]
             axis.axhline(values(points[min(points)])[0], linestyle="--", color=color, alpha=0.45)
-            draw_series(axis, algorithm, points, values, args.phase == "write")
+            draw_series(axis, algorithm, points, values, args.phase != "write-to-shutdown")
 
     suffix = "" if args.phase == "write" else "-" + args.phase
     output = args.output or f"weak-scaling{suffix}.svg"

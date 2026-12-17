@@ -29,9 +29,13 @@ python3 analysis_scripts/ew-enc/plot_weak_scaling.py .
   Dashed lines show each algorithm's first measured point.
 
 Points show medians and whiskers show the observed minimum and maximum.
-Missing configurations appear as gaps. Add `--phase write-to-shutdown`
-for completion-inclusive throughput. The summary supplies medians alone
-for that phase. Figures default to SVG. Use `--output figure.pdf` for PDF.
+Missing configurations appear as gaps. Use `--phase native-complete`
+for write throughput through the final PDC wait, or `--phase api-return`
+for throughput through the final PDC start. Both phases exclude MPI
+setup and teardown. The default `--phase write` uses the client step
+timing and works with older summaries. `--phase write-to-shutdown`
+plots median throughput through server exit. Figures default to SVG.
+Use `--output figure.pdf` for PDF.
 
 You can also list individual TSV files. Smoke readback rows are
 excluded, and the weak-scaling figure only uses points on its fixed

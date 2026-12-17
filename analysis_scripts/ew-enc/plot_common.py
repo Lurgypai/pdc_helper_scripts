@@ -22,6 +22,8 @@ STYLES = {
 }
 PHASE_LABELS = {
     "write": "Write",
+    "api-return": "Write API return",
+    "native-complete": "Write I/O completion",
     "write-to-shutdown": "Write through shutdown",
 }
 
@@ -68,8 +70,7 @@ def summary_paths(inputs):
 def read_measurements(args):
     measurements = {}
     settings = set()
-    median_column = ("write_gib_s_median" if args.phase == "write"
-                     else "write_to_shutdown_gib_s_median")
+    rate_prefix = args.phase.replace("-", "_") + "_gib_s_"
     for path in summary_paths(args.inputs):
         with path.open(newline="") as stream:
             for row in csv.DictReader(stream, delimiter="\t"):
@@ -79,13 +80,14 @@ def read_measurements(args):
                 clients = int(row.get("clients_per_node", "63"))
                 if args.servers_per_node is not None and servers != args.servers_per_node:
                     continue
-                if row[median_column] == "NA":
+                median_rate = row.get(rate_prefix + "median", "NA")
+                if median_rate == "NA":
                     continue
-                rate = float(row[median_column])
+                rate = float(median_rate)
                 low, high = rate, rate
-                if args.phase == "write":
-                    low = float(row["write_gib_s_min"])
-                    high = float(row["write_gib_s_max"])
+                if args.phase != "write-to-shutdown":
+                    low = float(row[rate_prefix + "min"])
+                    high = float(row[rate_prefix + "max"])
                 point = Measurement(row["algorithm"], int(row["nodes"]),
                                     float(row["payload_gib"]), rate, low, high)
                 if (point.algorithm not in STYLES or point.nodes not in NODES
@@ -99,7 +101,7 @@ def read_measurements(args):
                                      "Select one build and layout, and use one summary per configuration.")
                 measurements[key] = point
     if not measurements:
-        raise ValueError("No matching write measurements in the supplied summaries.")
+        raise ValueError(f"No matching {args.phase} measurements in the supplied summaries.")
     if len(settings) != 1:
         raise ValueError("Summaries contain different builds, stripe settings, or rank layouts. "
                          "Use --build-id and --servers-per-node to select a matching series.")

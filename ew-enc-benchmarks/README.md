@@ -113,9 +113,11 @@ finish and review its results before submitting the next stage.
 
 8. **Summarize the results.** Compare node counts at a fixed payload for
    strong scaling. For exactly 32 GiB per node, compare 8 nodes at 256 GiB,
-   16 at 512 GiB, 32 at 1 TiB, and 64 at 2 TiB. The report includes median
-   and range for write throughput, median throughput per server, and read
-   and shutdown measurements. Omit `--stage` to include every stage.
+   16 at 512 GiB, 32 at 1 TiB, and 64 at 2 TiB. Use
+   `native_complete_gib_s_median` for write I/O scaling. The report also
+   includes throughput through API return, launcher write throughput,
+   throughput per server, and readback and shutdown measurements.
+   Omit `--stage` to include every stage.
 
    ```bash
    ./ew-enc-benchmarks/summarize.py "$PDC_DATA_ROOT" --stage repeat \
@@ -175,10 +177,23 @@ inherit the runner's CPU placement and Lustre settings. `linkage.txt` and
 `build.sha256` record the executables and resolved benchmark libraries. The
 summary groups results by build hash and rank layout. It includes the
 server and client counts per node, and per-server throughput uses the
-total number of server ranks. `timings.tsv` records write, readback
-when enabled, and shutdown separately. Write-only cases also report
-`write_to_shutdown`, measured from before the write launch through server
-exit. File validation and cleanup run after these timers stop.
+total number of server ranks. The write endpoints in `timings.tsv`
+cover different parts of the benchmark.
+
+- `api_return` ends when the final `PDCregion_transfer_start` returns.
+  This includes waiting for batches that had to finish before the final
+  batch could start.
+- `native_complete` ends when the final `PDCregion_transfer_wait`
+  returns. This measures PDC's application-level I/O completion.
+- `write` covers the entire write client step, including MPI setup
+  and teardown. `write_to_shutdown` covers write launch through server
+  exit for write-only cases.
+
+The two in-process timers start after client setup and a barrier. Each
+reports the maximum elapsed time across client ranks. Earlier binaries
+omit these measurements, and their summary values are `NA`. Readback
+when enabled and server shutdown have separate timings. File validation
+and cleanup run after the write and shutdown timers.
 
 `placement.tsv` records file counts and logical byte totals per server and
 flags incorrect sizes. Encrypted runs require one 1,048,604-byte file per

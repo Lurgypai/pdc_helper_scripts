@@ -45,7 +45,7 @@ def main():
             factor = points[baseline].rate if baseline is not None else 1
             draw_series(axis, algorithm, points,
                         lambda point: tuple(rate / factor for rate in point.rates),
-                        args.phase == "write")
+                        args.phase != "write-to-shutdown")
 
     for axis in list(axes.flat)[len(payloads):]:
         axis.set_visible(False)

@@ -61,12 +61,16 @@ def main():
         "runs", "write_gib_s_median", "write_gib_s_min", "write_gib_s_max", "write_gib_s_per_server_median",
         "read_gib_s_median", "shutdown_s_median", "write_to_shutdown_gib_s_median",
         "servers_per_node", "clients_per_node",
+        "api_return_gib_s_median", "api_return_gib_s_min", "api_return_gib_s_max",
+        "native_complete_gib_s_median", "native_complete_gib_s_min", "native_complete_gib_s_max",
     ))
     for key, runs in sorted(groups.items()):
         stage, algorithm, nodes, payload_mib, mode, bin_dir, stripe, build_id, servers, clients = key
         payload_gib = payload_mib / 1024
         exact_gib = f"{payload_gib:.10f}".rstrip("0").rstrip(".")
         write_rates = rates(payload_gib, runs, "write")
+        api_rates = rates(payload_gib, runs, "api_return")
+        completion_rates = rates(payload_gib, runs, "native_complete")
         writer.writerow((
             stage, algorithm, nodes, exact_gib, mode, bin_dir, stripe, build_id, len(runs),
             statistic(write_rates, median), statistic(write_rates, min), statistic(write_rates, max),
@@ -75,6 +79,9 @@ def main():
             statistic([run["shutdown"] for run in runs], median),
             statistic(rates(payload_gib, runs, "write_to_shutdown"), median),
             servers // nodes, clients // nodes,
+            statistic(api_rates, median), statistic(api_rates, min), statistic(api_rates, max),
+            statistic(completion_rates, median), statistic(completion_rates, min),
+            statistic(completion_rates, max),
         ))
     return 0
 

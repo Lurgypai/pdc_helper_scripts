@@ -332,6 +332,25 @@ if [[ "$ENC_LIB" == gcrypt ]]; then
 fi
 
 if [[ -n "$benchmark_mode" ]]; then
+    # Older ew_enc binaries leave both in-process timings absent.
+    LC_ALL=C awk -F '\t' '
+        $1 == "api_return" || $1 == "native_complete" {
+            if (NF != 2 || $2 !~ /^[0-9]+[.][0-9]+$/ || $2 + 0 <= 0 || $1 in elapsed)
+                invalid = 1
+            elapsed[$1] = $2
+        }
+        END {
+            if (invalid || (("api_return" in elapsed) != ("native_complete" in elapsed)) ||
+                elapsed["api_return"] + 0 > elapsed["native_complete"] + 0) {
+                print "ERROR: invalid ew_enc write timings" > "/dev/stderr"
+                exit 1
+            }
+            if (elapsed["api_return"] != "") {
+                printf "api_return\t%s\t0\n", elapsed["api_return"]
+                printf "native_complete\t%s\t0\n", elapsed["native_complete"]
+            }
+        }
+    ' "$CASE_DIR/client.out" >> "$CASE_DIR/timings.tsv"
     benchmark_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../ew-enc-benchmarks" && pwd -P)
     bash "$benchmark_dir/verify-output.sh" "$RUN_DIR/pdc_data" "$NUM_NODES" "$WIDTH_K" "$HEIGHT_K" \
         "$ENC_ALG" "$DATA_SERVERS_PER_NODE" "$CLIENTS_PER_NODE" > "$CASE_DIR/placement.tsv"
