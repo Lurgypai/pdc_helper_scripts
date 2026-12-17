@@ -58,15 +58,19 @@ if [[ ! "$PDC_CLOSE_TIMEOUT" =~ ^[1-9][0-9]*$ ]]; then
 fi
 
 NUM_NODES=$SLURM_JOB_NUM_NODES
-DATA_SERVERS_PER_NODE=1
-CLIENTS_PER_NODE=63
+DATA_SERVERS_PER_NODE=${EW_BENCH_SERVERS_PER_NODE:-1}
+CLIENTS_PER_NODE=${EW_BENCH_CLIENTS_PER_NODE:-63}
+step_placement=(--cpus-per-task="${EW_BENCH_CPUS_PER_TASK:-1}" --cpu-bind=cores)
+if [[ -n "$benchmark_mode" ]]; then
+    step_placement+=(--distribution=block:block)
+fi
 SERVER_TOTAL_TASKS=$((NUM_NODES * DATA_SERVERS_PER_NODE))
 CLIENT_TOTAL_TASKS=$((NUM_NODES * CLIENTS_PER_NODE))
 
 if [[ -n "$benchmark_mode" ]]; then
     if [[ ! $WIDTH_K =~ ^[1-9][0-9]*$ || ! $HEIGHT_K =~ ^[1-9][0-9]*$ ]] ||
-        (( WIDTH_K % 2 || HEIGHT_K % (2 * CLIENT_TOTAL_TASKS) )); then
-        echo "ERROR: use positive dimensions that assign whole chunk rows evenly to all clients." >&2
+        (( WIDTH_K % 2 || HEIGHT_K % (2 * CLIENT_TOTAL_TASKS) || HEIGHT_K % (2 * SERVER_TOTAL_TASKS) )); then
+        echo "ERROR: use positive dimensions that assign whole chunk rows evenly to clients and servers." >&2
         exit 2
     fi
 fi
@@ -177,9 +181,8 @@ echo "PDC DATA:      $PDC_DATA_LOC"
 echo "LOG DIRECTORY: $CASE_DIR"
 echo "============================================================"
 
-# The server and client run concurrently on each node: one server task and
-# 63 client tasks. --exact keeps their CPU allocations disjoint, while
-# --mem=0 lets both steps use memory from the enclosing job allocation.
+# Server and client steps run concurrently. --exact keeps their CPU allocations
+# disjoint. --mem=0 lets both steps share the job's memory allocation.
 srun \
     --exact \
     --mem=0 \
@@ -187,8 +190,7 @@ srun \
     -N "$NUM_NODES" \
     -n "$SERVER_TOTAL_TASKS" \
     --ntasks-per-node="$DATA_SERVERS_PER_NODE" \
-    --cpus-per-task=1 \
-    --cpu-bind=cores \
+    "${step_placement[@]}" \
     --output="$CASE_DIR/server.out" \
     --error="$CASE_DIR/server.err" \
     "$BIN_DIR/pdc_server" &
@@ -236,8 +238,7 @@ run_client()
         -N "$NUM_NODES" \
         -n "$CLIENT_TOTAL_TASKS" \
         --ntasks-per-node="$CLIENTS_PER_NODE" \
-        --cpus-per-task=1 \
-        --cpu-bind=cores \
+        "${step_placement[@]}" \
         --output="$CASE_DIR/$log_name.out" \
         --error="$CASE_DIR/$log_name.err" \
         "$BIN_DIR/ew_enc" "$operation" "$ENC_LIB" "$ENC_ALG" "$WIDTH_K" "$HEIGHT_K"
@@ -284,8 +285,7 @@ shutdown_server()
         -N "$NUM_NODES" \
         -n "$SERVER_TOTAL_TASKS" \
         --ntasks-per-node="$DATA_SERVERS_PER_NODE" \
-        --cpus-per-task=1 \
-        --cpu-bind=cores \
+        "${step_placement[@]}" \
         --output="$CASE_DIR/close.out" \
         --error="$CASE_DIR/close.err" \
         "$BIN_DIR/close_server" || close_rc=$?
@@ -334,13 +334,13 @@ fi
 if [[ -n "$benchmark_mode" ]]; then
     benchmark_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../ew-enc-benchmarks" && pwd -P)
     bash "$benchmark_dir/verify-output.sh" "$RUN_DIR/pdc_data" "$NUM_NODES" "$WIDTH_K" "$HEIGHT_K" \
-        "$ENC_ALG" > "$CASE_DIR/placement.tsv"
-    printf 'case\tstage\tjob_id\tnodes\tclients\twidth_k\theight_k\talgorithm\tmode\tpayload_mib\tbin_dir\tstripe_setting\tbuild_id\n' \
+        "$ENC_ALG" "$DATA_SERVERS_PER_NODE" "$CLIENTS_PER_NODE" > "$CASE_DIR/placement.tsv"
+    printf 'case\tstage\tjob_id\tnodes\tclients\twidth_k\theight_k\talgorithm\tmode\tpayload_mib\tbin_dir\tstripe_setting\tbuild_id\tservers\n' \
         > "$CASE_DIR/case.tsv"
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$CASE_NAME" "${EW_BENCH_STAGE:-manual}" \
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$CASE_NAME" "${EW_BENCH_STAGE:-manual}" \
         "$SLURM_JOB_ID" "$NUM_NODES" "$CLIENT_TOTAL_TASKS" "$WIDTH_K" "$HEIGHT_K" "$ENC_ALG" \
         "$benchmark_mode" "$(( (10#$WIDTH_K / 2) * (10#$HEIGHT_K / 2) ))" "$BIN_DIR" \
-        "$PDC_LUSTRE_STRIPE_SIZE" "$build_id" >> "$CASE_DIR/case.tsv"
+        "$PDC_LUSTRE_STRIPE_SIZE" "$build_id" "$SERVER_TOTAL_TASKS" >> "$CASE_DIR/case.tsv"
     if [[ "$benchmark_keep_data" == 0 ]]; then
         rm -rf -- "$RUN_DIR/pdc_data"
     fi

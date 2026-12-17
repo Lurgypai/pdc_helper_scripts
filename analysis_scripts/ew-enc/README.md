@@ -23,7 +23,8 @@ python3 analysis_scripts/ew-enc/plot_weak_scaling.py .
   panel holds the exact total payload fixed. Add `--speedup` to divide
   each curve by its throughput at the smallest node count shared by
   the series in that panel and display ideal linear speedup.
-- **Weak scaling** uses the 31.9921875 GiB-per-node diagonal. It plots
+- **Weak scaling** uses the 32 GiB-per-node diagonal for exact-size runs
+  and the 31.9921875 GiB-per-node diagonal for the earlier layout. It plots
   GiB/s per node and elapsed seconds implied by median throughput.
   Dashed lines show each algorithm's first measured point.
 
@@ -42,8 +43,9 @@ python3 analysis_scripts/ew-enc/plot_weak_scaling.py repeat-summary.tsv controls
   --output weak-scaling-comparison.pdf
 ```
 
-Use the same build and stripe setting across inputs. Select one exact
-build with `--build-id` when a summary contains multiple builds. Each
+Use the same build, stripe setting, and rank layout across inputs. Select
+one exact build with `--build-id` and the four-server layout with
+`--servers-per-node 4` when a summary contains earlier runs. Each
 algorithm, node count, and payload combination needs a single summary
 row. The plotter rejects duplicates because pooled trial medians cannot
 be recovered from separate summary rows.

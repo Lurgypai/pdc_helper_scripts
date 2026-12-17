@@ -2,6 +2,7 @@
 set -euo pipefail
 
 suite_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+source "$suite_dir/layout.sh"
 
 usage() {
     cat <<'USAGE'
@@ -32,7 +33,6 @@ if (( $# )); then shift; fi
 
 nodes=(8 16 32 64)
 sizes=(128 256 512 1024 2048)
-columns_at_64=(33 65 130 260 520)
 node_column=([8]=0 [16]=1 [32]=2 [64]=3)
 # Walltime in minutes. Rows follow sizes and columns follow nodes.
 # Leave the held 8-node, 2 TiB case at its original limit until measured.
@@ -115,11 +115,13 @@ fi
 
 last_job=
 submitted=0
-printf 'stage\tcase\tnodes\tclients\tnominal_gib\tpayload_mib\twidth_k\theight_k\talgorithm\tmode\tjob_or_status\twalltime\n'
+printf 'stage\tcase\tnodes\tclients\tnominal_gib\tpayload_mib\twidth_k\theight_k\talgorithm\tmode\tjob_or_status\twalltime\tservers\n'
 
 submit_case() {
     local name=$1 n=$2 width=$3 height=$4 algorithm=$5 mode=$6 walltime=$7 job
-    local args=(--parsable --export=ALL --nodes="$n" --ntasks-per-node=64
+    local args=(--parsable --export=ALL --nodes="$n"
+                --ntasks-per-node="$((EW_BENCH_SERVERS_PER_NODE + EW_BENCH_CLIENTS_PER_NODE))"
+                --cpus-per-task="$EW_BENCH_CPUS_PER_TASK"
                 --job-name="$name" --time="$walltime"
                 --account="${EW_BENCH_ACCOUNT:-m2621}" --qos="${EW_BENCH_QOS:-regular}"
                 --output="$PDC_DATA_ROOT/slurm/%x-%j.out" --error="$PDC_DATA_ROOT/slurm/%x-%j.err")
@@ -136,19 +138,21 @@ submit_case() {
 
 emit_case() {
     local n=$1 index=$2 algorithm=$3 repetition=$4 mode=$5
-    local nominal width height payload name walltime status walltime_index minutes
+    local nominal width height payload name walltime status walltime_index minutes clients
     if [[ $stage != smoke && -n $node_filter && $node_filter != "$n" ]]; then return 0; fi
-    height=$((126 * n))
+    clients=$((EW_BENCH_CLIENTS_PER_NODE * n))
+    height=$((2 * clients))
     if [[ $mode == readback ]]; then
         nominal=smoke
-        width=2
+        width=4
         minutes=5
     else
         nominal=${sizes[index]}
         if [[ ( $stage == repeat || $stage == controls ) && -n $size_filter && $size_filter != "$nominal" ]]; then
             return 0
         fi
-        width=$((2 * columns_at_64[index] * 64 / n))
+        # One row of 1 MiB chunks per client, with 2 KiB per chunk along each axis.
+        width=$((2 * nominal * 1024 / clients))
         walltime_index=$((index * ${#nodes[@]} + node_column[n]))
         if [[ $algorithm == none ]]; then
             minutes=${plaintext_minutes[walltime_index]}
@@ -167,8 +171,9 @@ emit_case() {
         submit_case "$name" "$n" "$width" "$height" "$algorithm" "$mode" "$walltime"
         status=$last_job
     fi
-    printf '%s\t%s\t%d\t%d\t%s\t%d\t%d\t%d\t%s\t%s\t%s\t%s\n' "$stage" "$name" "$n" "$((63 * n))" \
-        "$nominal" "$payload" "$width" "$height" "$algorithm" "$mode" "$status" "$walltime"
+    printf '%s\t%s\t%d\t%d\t%s\t%d\t%d\t%d\t%s\t%s\t%s\t%s\t%d\n' "$stage" "$name" "$n" "$clients" \
+        "$nominal" "$payload" "$width" "$height" "$algorithm" "$mode" "$status" "$walltime" \
+        "$((EW_BENCH_SERVERS_PER_NODE * n))"
 }
 
 case "$stage" in

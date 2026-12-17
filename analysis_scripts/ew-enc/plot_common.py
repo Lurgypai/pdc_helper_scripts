@@ -45,6 +45,7 @@ def arguments(description, default_output):
     parser.add_argument("inputs", nargs="+", type=Path, metavar="SUMMARY_OR_DIRECTORY",
                         help="summary TSVs, or a directory containing the repeat and control TSVs")
     parser.add_argument("--build-id", help="select one exact build ID from mixed inputs")
+    parser.add_argument("--servers-per-node", type=int, help="select one server layout from mixed inputs")
     parser.add_argument("--phase", choices=PHASE_LABELS, default="write")
     parser.add_argument("--output", type=Path, help=f"output figure (default: {default_output}.svg)")
     return parser
@@ -74,6 +75,10 @@ def read_measurements(args):
             for row in csv.DictReader(stream, delimiter="\t"):
                 if row["mode"] != "write" or (args.build_id and row["build_id"] != args.build_id):
                     continue
+                servers = int(row.get("servers_per_node", "1"))
+                clients = int(row.get("clients_per_node", "63"))
+                if args.servers_per_node is not None and servers != args.servers_per_node:
+                    continue
                 if row[median_column] == "NA":
                     continue
                 rate = float(row[median_column])
@@ -88,16 +93,16 @@ def read_measurements(args):
                         or not (0 < low <= rate <= high and isfinite(high))):
                     raise ValueError(f"{path}: invalid scaling measurement {point}")
                 key = (point.algorithm, point.nodes, point.payload)
-                settings.add((row["build_id"], row["stripe_setting"]))
+                settings.add((row["build_id"], row["stripe_setting"], servers, clients))
                 if key in measurements:
                     raise ValueError(f"{path}: duplicate algorithm, node count, and payload {key}. "
-                                     "Select one build and use one summary per configuration.")
+                                     "Select one build and layout, and use one summary per configuration.")
                 measurements[key] = point
     if not measurements:
         raise ValueError("No matching write measurements in the supplied summaries.")
     if len(settings) != 1:
-        raise ValueError("Summaries contain different builds or stripe settings. "
-                         "Use --build-id and provide summaries with the same stripe setting.")
+        raise ValueError("Summaries contain different builds, stripe settings, or rank layouts. "
+                         "Use --build-id and --servers-per-node to select a matching series.")
     return list(measurements.values())
 
 

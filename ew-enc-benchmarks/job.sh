@@ -10,6 +10,8 @@ if (( $# != 8 )); then
 fi
 
 suite_dir=$1
+source "$suite_dir/layout.sh"
+export EW_BENCH_SERVERS_PER_NODE EW_BENCH_CLIENTS_PER_NODE EW_BENCH_CPUS_PER_TASK
 export EW_BENCH_STAGE=$2
 name=$3 nodes=$4 width=$5 height=$6 algorithm=$7
 export EW_BENCH_MODE=$8
